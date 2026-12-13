@@ -19,4 +19,4 @@
 
 Тестовые аккаунты/строки удалены; пользовательский localStorage не затронут. Bootstrap `tests/rls-bootstrap.sql` предназначен исключительно для одноразовой CI-базы, не для hosted Supabase.
 
-Фронтенд feature-ветки не публиковался. Основные инструкции: [README](../README.md), [архитектура](../ARCHITECTURE.md).
+PR №1 объединён с main с разрешения владельца; фронтенд публикуется после успешных GitHub Actions. Основные инструкции: [README](../README.md), [архитектура](../ARCHITECTURE.md).
