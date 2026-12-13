@@ -88,7 +88,7 @@ describe('вход, выход и гостевой режим', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: new RegExp(pride) }));
-    expect(await screen.findByRole('dialog', { name: 'Демо-вход' })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Демо-вход' })).toBeVisible());
     await user.type(screen.getByLabelText('Пароль *'), 'temporary');
     await user.click(screen.getByRole('button', { name: 'Отмена' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
