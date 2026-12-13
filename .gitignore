@@ -1,0 +1,25 @@
+node_modules/
+dist/
+
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+
+# OS metadata and temporary output
+.DS_Store
+__MACOSX/
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+coverage/
+.vite/
+*.zip
