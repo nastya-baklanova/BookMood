@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { books, moods } from './catalog.js';
-import { deleteReview, isMockSignedIn, readLibrary, saveReview, setMockSignedIn } from './storage.js';
+import { deleteReview, readReviews, saveReview } from './reviews.js';
+import { getSession, onAuthChange, signOut } from './account.js';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Check, ChevronDown, Search, Star, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -116,7 +117,7 @@ function Rating({ value }) {
   );
 }
 
-function BookList({ items, library, onSelect }) {
+function BookList({ items, library, onSelect, disabled = false }) {
   return (
     <ul className={library ? 'books library-books' : 'books'}>
       {items.map((book) => {
@@ -124,7 +125,7 @@ function BookList({ items, library, onSelect }) {
         return (
           <li key={book.id}>
             <Card className="book-card">
-              <Button variant="ghost" className="book" type="button" onClick={(event) => onSelect(book, event.currentTarget)}>
+              <Button variant="ghost" className="book" type="button" disabled={disabled} onClick={(event) => onSelect(book, event.currentTarget)}>
                 <Cover book={book} />
                 <strong>{book.title}</strong>
                 <span className="book-author">{book.author}</span>
@@ -140,6 +141,7 @@ function BookList({ items, library, onSelect }) {
 
 function ReviewDetails({ book, review, onEdit, onDelete }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const deleteButton = useRef(null);
   const cancelDeleteButton = useRef(null);
@@ -154,12 +156,14 @@ function ReviewDetails({ book, review, onEdit, onDelete }) {
     deleteButton.current?.focus();
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
+    if (deleting) return;
+    setDeleting(true);
     try {
-      onDelete();
+      await onDelete();
     } catch {
-      setDeleteError('Не удалось удалить запись. Проверьте демо-вход и доступность локального хранилища.');
-    }
+      setDeleteError('Не удалось удалить запись. Проверьте вход и соединение с интернетом.');
+    } finally { setDeleting(false); }
   }
 
   return (
@@ -189,8 +193,8 @@ function ReviewDetails({ book, review, onEdit, onDelete }) {
           <p id="delete-question">Удалить «{book.title}» из библиотеки вместе с оценкой и впечатлениями?</p>
           {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           <div className="actions">
-            <Button ref={cancelDeleteButton} variant="outline" type="button" onClick={cancelDelete}>Отмена</Button>
-            <Button variant="destructive" type="button" onClick={confirmDelete}>Удалить</Button>
+            <Button ref={cancelDeleteButton} variant="outline" type="button" disabled={deleting} onClick={cancelDelete}>Отмена</Button>
+            <Button variant="destructive" type="button" disabled={deleting} onClick={confirmDelete}>Удалить</Button>
           </div>
         </div>
       ) : (
@@ -210,6 +214,7 @@ function ReviewDialog({ book, review, onSave, onClose, onDelete }) {
   const dialog = useRef(null);
   const heading = useRef(null);
   const [editing, setEditing] = useState(!review);
+  const [busy, setBusy] = useState(false);
   const showForm = editing || !review;
   const reducedMotion = useReducedMotion();
 
@@ -219,6 +224,7 @@ function ReviewDialog({ book, review, onSave, onClose, onDelete }) {
   }, [showForm]);
 
   function cancel() {
+    if (busy) return;
     if (review && editing) setEditing(false);
     else onClose();
   }
@@ -249,9 +255,12 @@ function ReviewDialog({ book, review, onSave, onClose, onDelete }) {
           <motion.div key={showForm ? 'form' : 'details'} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
             transition={{ duration: reducedMotion ? 0 : 0.14 }}>
             {showForm ? (
-              <ReviewForm review={review} onCancel={cancel} onSave={(draft) => {
-                onSave(draft, Boolean(review));
-                setEditing(false);
+              <ReviewForm review={review} onCancel={cancel} onSave={async (draft) => {
+                setBusy(true);
+                try {
+                  await onSave(draft, Boolean(review));
+                  setEditing(false);
+                } finally { setBusy(false); }
               }} />
             ) : (
               <ReviewDetails book={book} review={review} onEdit={() => setEditing(true)} onDelete={onDelete} />
@@ -268,15 +277,18 @@ function ReviewForm({ review, onSave, onCancel }) {
   const [tags, setTags] = useState(review?.tags ?? []);
   const [comment, setComment] = useState(review?.comment ?? '');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
-    if (!rating) return;
+    if (!rating || saving) return;
+    setSaving(true);
+    setError('');
     try {
-      onSave({ rating, tags, comment: comment.trim() });
+      await onSave({ rating, tags, comment: comment.trim() });
     } catch {
-      setError('Не удалось сохранить запись. Проверьте, доступно ли локальное хранилище браузера.');
-    }
+      setError('Не удалось сохранить запись. Проверьте вход и соединение с интернетом.');
+    } finally { setSaving(false); }
   }
 
   return (
@@ -312,8 +324,8 @@ function ReviewForm({ review, onSave, onCancel }) {
       <small id="required-note">* — обязательное поле</small>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="actions">
-        <Button variant="outline" type="button" onClick={onCancel}>Отмена</Button>
-        <Button type="submit" disabled={!rating}>Сохранить</Button>
+        <Button variant="outline" type="button" disabled={saving} onClick={onCancel}>Отмена</Button>
+        <Button type="submit" disabled={!rating || saving}>{saving ? 'Сохранение…' : 'Сохранить'}</Button>
       </div>
     </form>
   );
@@ -323,9 +335,17 @@ export default function App() {
   const [tab, setTab] = useState('catalog');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
-  const [library, setLibrary] = useState(readLibrary);
+  const [library, setLibrary] = useState({});
   const [selected, setSelected] = useState(null);
-  const [signedIn, setSignedIn] = useState(isMockSignedIn);
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryError, setLibraryError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const activeUser = useRef(null);
+  const requestId = useRef(0);
+  const selectionVersion = useRef(0);
+  const signedIn = Boolean(session?.user);
   const [authError, setAuthError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
   const authButton = useRef(null);
@@ -350,70 +370,120 @@ export default function App() {
   }
 
   useEffect(() => {
-    function refreshLibrary(event) {
-      if (event.storageArea === localStorage) {
-        setLibrary(readLibrary());
-        const sessionActive = isMockSignedIn();
-        setSignedIn(sessionActive);
-        if (!sessionActive) {
-          setSelected(null);
-          setFilter('');
-        }
+    let mounted = true;
+    let authEventReceived = false;
+    const accept = (next) => {
+      if (!mounted) return;
+      const id = next?.user?.id ?? null;
+      if (activeUser.current !== id) {
+        activeUser.current = id;
+        requestId.current += 1;
+        setLibrary({});
+        setSelected(null);
+        setFilter('');
+        setLibraryError('');
       }
+      setSession(next);
+      setAuthLoading(false);
+    };
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onAuthChange((next) => { authEventReceived = true; accept(next); });
+      getSession().then((next) => { if (!authEventReceived) accept(next); })
+        .catch(() => {
+          if (mounted && !authEventReceived) {
+            setAuthLoading(false);
+            setAuthError('Не удалось восстановить вход. Проверьте настройки Supabase и соединение.');
+          }
+        });
+    } catch {
+      setAuthLoading(false);
+      setAuthError('Подключение Supabase не настроено.');
     }
-
-    window.addEventListener('storage', refreshLibrary);
-    return () => window.removeEventListener('storage', refreshLibrary);
+    return () => { mounted = false; activeUser.current = null; requestId.current += 1; unsubscribe(); };
   }, []);
 
+  const userId = session?.user?.id;
+  useEffect(() => {
+    if (!userId) { setLibraryLoading(false); return; }
+    let cancelled = false;
+    const version = ++requestId.current;
+    setLibraryLoading(true);
+    readReviews(userId).then((entries) => {
+      if (!cancelled && activeUser.current === userId && requestId.current === version) {
+        setLibrary(entries);
+        setLibraryError('');
+      }
+    }).catch(() => {
+      if (!cancelled && activeUser.current === userId && requestId.current === version) {
+        setLibraryError('Не удалось загрузить библиотеку. Проверьте интернет и обновите страницу.');
+      }
+    }).finally(() => {
+      if (!cancelled && activeUser.current === userId && requestId.current === version) setLibraryLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [userId]);
+
   function selectBook(book, button) {
-    if (!isMockSignedIn()) {
-      setSignedIn(false);
-      setAuthOpen(true);
-      return;
-    }
+    if (authLoading || signingOut) return;
+    if (!signedIn) { setAuthOpen(true); return; }
+    if (libraryLoading || libraryError) return;
     returnFocus.current = button;
+    selectionVersion.current += 1;
     setSelected(book);
   }
 
-  function saveSelected(review, editing) {
-    setLibrary(saveReview(selected.id, review));
-    if (editing) return;
+  async function saveSelected(review, editing) {
+    const owner = activeUser.current;
+    const bookId = selected.id;
+    const version = selectionVersion.current;
+    if (!owner || libraryLoading || libraryError) throw new Error('Библиотека недоступна.');
+    const saved = await saveReview(owner, bookId, review);
+    if (activeUser.current !== owner) throw new Error('Пользователь изменился.');
+    setLibrary((current) => ({ ...current, [bookId]: saved }));
+    if (editing || version !== selectionVersion.current) return;
     returnFocus.current = libraryTab.current;
     setSelected(null);
     setFilter('');
     setTab('library');
   }
 
-  function deleteSelected() {
-    setLibrary(deleteReview(selected.id));
+  async function deleteSelected() {
+    const owner = activeUser.current;
+    const bookId = selected.id;
+    const version = selectionVersion.current;
+    await deleteReview(owner, bookId);
+    if (activeUser.current !== owner) return;
+    setLibrary((current) => {
+      const next = { ...current };
+      delete next[bookId];
+      return next;
+    });
+    if (version !== selectionVersion.current) return;
     returnFocus.current = libraryTab.current;
     setSelected(null);
   }
 
   function signIn() {
-    setMockSignedIn(true);
-    setLibrary(readLibrary());
-    setSignedIn(true);
     setAuthError('');
     setAuthOpen(false);
   }
 
-  function switchAuth() {
-    if (!signedIn) {
-      setAuthError('');
-      setAuthOpen(true);
-      return;
-    }
+  async function switchAuth() {
+    if (!signedIn) { setAuthError(''); setAuthOpen(true); return; }
+    if (signingOut) return;
+    setSigningOut(true);
+    setSelected(null);
     try {
-      setMockSignedIn(false);
-      setSignedIn(false);
-      setSelected(null);
+      await signOut();
+      activeUser.current = null;
+      requestId.current += 1;
+      setSession(null);
+      setLibrary({});
       setFilter('');
       setAuthError('');
-    } catch {
-      setAuthError('Не удалось изменить состояние демо-входа.');
-    }
+    } catch { setAuthError('Не удалось выйти. Проверьте соединение и попробуйте снова.'); }
+    finally { setSigningOut(false); }
   }
 
   return (
@@ -421,12 +491,14 @@ export default function App() {
       <header className="page-header">
         <h1>BookMood</h1>
         <div className="auth">
-          <span role="status">{signedIn ? 'Демо-профиль активен' : 'Гость'}</span>
-          <Button ref={authButton} variant="outline" type="button" onClick={switchAuth}>{signedIn ? 'Выйти' : 'Демо-вход'}</Button>
+          <span role="status">{authLoading ? 'Проверка входа…' : signedIn ? session.user.email : 'Гость'}</span>
+          <Button ref={authButton} variant="outline" type="button" disabled={authLoading || signingOut} onClick={switchAuth}>{signedIn ? 'Выйти' : 'Войти'}</Button>
           {authError && <span role="alert">{authError}</span>}
         </div>
       </header>
       <main>
+        {signedIn && libraryLoading && <p role="status">Загрузка библиотеки…</p>}
+        {signedIn && libraryError && <p role="alert">{libraryError}</p>}
         <Tabs value={tab} onValueChange={setTab} className="bookmood-tabs">
           <TabsList className="tab-list" aria-label="Разделы BookMood">
             <TabsTrigger value="catalog">Каталог</TabsTrigger>
@@ -440,13 +512,13 @@ export default function App() {
                 <Input id="book-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
               </div>
             </div>
-            {results.length ? <BookList items={results} onSelect={selectBook} /> : <p className="empty-state" role="status">Книги не найдены</p>}
+            {results.length ? <BookList items={results} onSelect={selectBook} disabled={authLoading || signingOut || (signedIn && (libraryLoading || Boolean(libraryError)))} /> : <p className="empty-state" role="status">Книги не найдены</p>}
           </TabsContent>
           <TabsContent value="library" className="library-panel">
-            {!signedIn ? (
+            {authLoading || (signedIn && (libraryLoading || libraryError)) ? null : !signedIn ? (
               <div className="empty-state guest-library">
                 <p>Здесь будут ваши любимые книги и впечатления о них. Войдите, чтобы начать собирать свою библиотеку</p>
-                <Button variant="outline" type="button" onClick={() => setAuthOpen(true)}>Демо-вход</Button>
+                <Button variant="outline" type="button" onClick={() => setAuthOpen(true)}>Войти</Button>
               </div>
             ) : savedBooks.length > 0 ? (
               <>
@@ -466,7 +538,7 @@ export default function App() {
         {authOpen && <AuthDialog key="auth" onSignIn={signIn} onClose={() => setAuthOpen(false)} />}
       </AnimatePresence>
       <AnimatePresence onExitComplete={restoreFocus}>
-        {signedIn && selected && <ReviewDialog key={selected.id} book={selected} review={library[selected.id]} onDelete={tab === 'library' ? deleteSelected : undefined} onSave={saveSelected} onClose={() => setSelected(null)} />}
+        {signedIn && selected && <ReviewDialog key={selected.id} book={selected} review={library[selected.id]} onDelete={tab === 'library' ? deleteSelected : undefined} onSave={saveSelected} onClose={() => { selectionVersion.current += 1; setSelected(null); }} />}
       </AnimatePresence>
     </MotionConfig>
   );
