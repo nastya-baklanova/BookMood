@@ -1,0 +1,19 @@
+{
+  "project_id": "BookMood",
+  "auth": {
+    "enabled": true,
+    "site_url": "https://nastya-baklanova.github.io/BookMood/",
+    "additional_redirect_urls": [
+      "http://localhost:5173/",
+      "http://127.0.0.1:5173/",
+      "https://nastya-baklanova.github.io/BookMood/"
+    ],
+    "enable_signup": true,
+    "enable_anonymous_sign_ins": false,
+    "minimum_password_length": 8,
+    "email": {
+      "enabled": true,
+      "enable_confirmations": false
+    }
+  }
+}
